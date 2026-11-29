@@ -2,7 +2,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from data import (COLAB_LIMIT_S, COVER_MIN, IOU_MIN, OVER_MAX, bounds, eval_index, official_reports, read_report,
-                  report_kind, report_note, report_stamp, run_table)
+                  report_chunk, report_kind, report_note, report_stamp, run_table)
 from theme import badge, chart, header, hero, pal, style
 
 header("공개 형상 공식 결과",
@@ -14,7 +14,10 @@ if not reps:
     st.stop()
 P = pal()
 left, right = st.columns([3, 1], vertical_alignment="bottom")
-p = right.selectbox("측정 기록", reps, format_func=lambda q: f"{report_stamp(q)} ({report_kind(q)})")
+# 처음에는 실제로 쓰는 조각 길이(원래 길이 = 코드 기본값)의 가장 최근 기록을 보인다(다른 길이는 시험 기록)
+base = next((i for i, q in enumerate(reps) if report_chunk(q) in ("원래 길이", "")), 0)
+p = right.selectbox("측정 기록", reps, index=base,
+                    format_func=lambda q: f"{report_stamp(q)} ({report_kind(q)}" + (f" · {report_chunk(q)})" if report_chunk(q) else ")"))
 kind = report_kind(p)
 same = [q for q in reps if report_kind(q) == kind]       # 같은 환경 기록끼리만 견준다(코랩 ↔ 노트북은 빠르기가 달라서)
 i = same.index(p)
