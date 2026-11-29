@@ -63,12 +63,20 @@ SAFE_MIN_FRAC = 0.05   # 적층 길이로 이만큼 진행한 뒤부터 어림�
 # 합계 45.3만 번(멈추지 않으면 40만 번). 연습 1 19 는 예상이 몫의 2.8배라 1.5 에서도 멈춘다.
 SAFE_ABORT = 1.5
 # 시간 안전장치(2026-11-29): 코랩 무료 CPU 는 빠르기가 그때그때 달라(11-29 Xeon 2.20GHz 에서 공개 04 가 400 s, 11-24 에는
-# 342 s) 충돌 검사 횟수 한도만으로는 5분을 못 지킨다. solve.py 가 정한 마감 시각(deadline)을 넘을 것 같으면(바뀐 설정으로
-# SAFE_MIN_FRAC 만큼 짠 속도로 끝까지 어림, 또는 이미 넘음):
+# 342 s) 충돌 검사 횟수 한도만으로는 5분을 못 지킨다. solve.py 가 정한 마감 시각(deadline)을 넘을 것 같으면(적층 길이로
+# TIME_MIN_FRAC 만큼 짠 뒤 그 속도로 끝까지 어림, 설정을 바꾼 뒤에는 TIME_STEP_FRAC 만큼 더 짠 속도로 다시 어림, 또는 이미 넘음):
 #   time_mode="stop"  (두 번째 후보부터·국소 탐색): OverTime 으로 멈춘다(이미 있는 계획을 쓴다)
-#   time_mode="relax" (첫 후보): 계획이 하나는 있어야 하므로 멈추지 않고, 남은 층을 더 빨리 짜는 설정으로 바꾼다
-TIME_RELAX = [{"chunk_x": 2.0, "lookahead": 6, "max_tries": None},   # 1단계: 조각 2배, 앞쪽 보기 6개
-              {"chunk_x": 4.0, "lookahead": 1, "max_tries": 8}]      # 2단계: 조각 4배, 앞쪽 보기 1개, 시작 시각 후보 8개
+#   time_mode="relax" (첫 후보): 계획이 하나는 있어야 하므로 멈추지 않고, 남은 층을 더 빨리 짜는 설정으로 한 단계씩 바꾼다
+#     (이미 마감을 넘었으면 바로 마지막 단계)
+# 처음(9c0912d)에는 5% 짠 뒤 판단하고 조각을 2·4배로 늘렸는데, 코랩(11-29) 공개 04 를 80 mm 로 풀 때 바닥판이 있는 맨 아래
+# 2층만 보고 마감까지 136 s 남았는데도 조각 320 mm·앞쪽 6개로 바꿔 makespan +23.5%(27,853 → 34,392 s), 178 s 에 끝났다.
+# 조각을 길게 하면 충돌 검사는 조금만 줄고(한 형상 160 → 300 mm 에서 −28%) 로봇이 비켜 줄 틈이 줄어 makespan 이 크게 나빠져,
+# 앞쪽 보기 개수부터 줄인다.
+TIME_MIN_FRAC = 0.2
+TIME_STEP_FRAC = 0.1
+TIME_RELAX = [{"lookahead": 12},                                  # 1단계: 앞쪽 보기 12개(조각 그대로)
+              {"lookahead": 6},                                   # 2단계: 앞쪽 보기 6개
+              {"lookahead": 1, "chunk_x": 2.0, "max_tries": 8}]   # 비상: 앞쪽 1개, 조각 2배, 시작 시각 후보 8개
 TIME_EVENTS = []       # 마지막 run() 에서 시간 안전장치가 바꾼 것 [(층, 설명)] (solve.py 가 읽는다)
 SWITCHED_AT = None     # 마지막 run() 에서 남은 층을 안전 길이로 바꾼 층(안 바꿨으면 None, solve.py 가 읽는다)
 
@@ -1116,21 +1124,26 @@ def run(job: Path, opts, policy=None, pre=None, path_cache=None, only=None, boun
                 if proj > soft_cap * SAFE_ABORT:
                     raise OverBudget(f"layer {k}: 긴 조각으로도 예상 {proj:.0f} > 몫 {soft_cap:.0f}×{SAFE_ABORT}")
         if deadline is not None and only is None:
-            # 시간 안전장치: 이미 마감을 넘었거나, 지금 설정으로 SAFE_MIN_FRAC 만큼 짠 속도로 끝까지 가면 넘을 것 같으면
+            # 시간 안전장치: 이미 마감을 넘었거나, TIME_MIN_FRAC 만큼 짠 뒤(설정을 바꾼 뒤에는 TIME_STEP_FRAC 만큼 더 짠 뒤)
+            # 그 속도로 끝까지 가면 넘을 것 같으면
             now = time.perf_counter()
-            over = now > deadline
-            if not over and total_len > 0 and (done_len - len_mark) / total_len >= SAFE_MIN_FRAC:
+            late = now > deadline
+            over = late
+            step = TIME_MIN_FRAC if relax_lv == 0 else TIME_STEP_FRAC
+            if (not over and total_len > 0 and done_len / total_len >= TIME_MIN_FRAC
+                    and (done_len - len_mark) / total_len >= step):
                 over = now + (now - t_mark) / (done_len - len_mark) * (total_len - done_len) > deadline
             if over and time_mode == "stop":
                 raise OverTime(f"layer {k}: 마감까지 {deadline - now:.0f} s 남음")
             if over and relax_lv < len(TIME_RELAX):
-                cf = TIME_RELAX[relax_lv]
-                opts.chunk = max(float(opts.chunk), chunk_base * cf["chunk_x"])
+                relax_lv = len(TIME_RELAX) if late else relax_lv + 1   # 이미 넘었으면 바로 마지막(비상) 단계
+                cf = TIME_RELAX[relax_lv - 1]
+                if cf.get("chunk_x"):
+                    opts.chunk = max(float(opts.chunk), chunk_base * cf["chunk_x"])
                 opts.lookahead = min(int(opts.lookahead), cf["lookahead"])
-                if cf["max_tries"]:
+                if cf.get("max_tries"):
                     chk.max_tries = min(chk.max_tries, cf["max_tries"])
-                relax_lv += 1
-                TIME_EVENTS.append((k, f"{relax_lv}단계 조각 {opts.chunk:g} mm 앞쪽 {opts.lookahead}개 "
+                TIME_EVENTS.append((k, f"{relax_lv}단계 앞쪽 {opts.lookahead}개 조각 {opts.chunk:g} mm "
                                        f"(마감까지 {deadline - now:.0f} s)"))
                 t_mark, len_mark = now, done_len
         if bound_file or bound is not None:
