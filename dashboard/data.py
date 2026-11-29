@@ -39,7 +39,12 @@ EXP_TITLES = {"1027a_80mm": "80 mm 조각 후보 더함", "1027b_fix": "점수 �
 # 번호를 붙여 '측정 N · 무엇을 쟀나 (묶음)'으로 보인다. 여기 없는 새 기록은 파일 이름을 쓴다.
 TIMING_TITLES = {"1027_공개_지금_A_B": "80 mm 조각 후보 비교", "1027_공개_B_고치기전후": "점수 계산 고치기 전후",
                  "1027_새방식_지금_B": "80 mm 조각 후보 비교", "1028_공개_국소탐색_횟수": "국소 탐색 횟수 비교",
-                 "1124_공개_코랩": "노트북과 코랩 비교", "1126_연습3_노트북": "연습 3 첫 측정"}
+                 "1124_공개_코랩": "코랩 첫 측정", "1126_연습3_노트북": "연습 3 첫 측정",
+                 "1129_공개_코랩_길이비교": "조각 길이 비교(원래·80·120 mm)", "1129_연습1_코랩_80mm": "80 mm",
+                 "1129_연습3_코랩_80mm": "80 mm"}
+# 계산 시간 화면은 코랩에서 잰 줄만 보인다(2026-11-29 사용자 요청: 대시보드에서 코랩 아닌 기록 빼기). 노트북 기록 로그는
+# runs/timing 에 그대로 있다. 방법 이름에 '코랩'이 들어간 줄만 쓰고, 그런 줄이 없는 기록은 목록에서 뺀다.
+COLAB_WAY = re.compile(r"^\d+ \S*코랩\S*\s", re.M)
 # 계획 화면 이름(2026-11-27): 풀이는 형상마다 후보 계획 몇 개를 짜 보고 makespan 이 가장 짧은
 # 계획을 고른다(화면에서는 '설정' 대신 '계획'·'후보 계획'이라 부른다, 사용자 결정). 코드
 # (src/portfolio.py: sp_=나선 경로, r=로봇 수, c=조각 mm, bal=일 양 고르게, m5=팔 여유 5 mm, a=두 로봇 방향 엇갈림,
@@ -205,6 +210,9 @@ def timing_index() -> pd.DataFrame:
     df = pd.DataFrame(rows)
     if not df.empty:
         df = df[~df["set_dir"].map(lambda s: Path(s).name).isin(HIDDEN_SETS)]
+        has_colab = lambda n: (RUNS / "timing" / f"{n}.log").exists() and bool(  # noqa: E731
+            COLAB_WAY.search((RUNS / "timing" / f"{n}.log").read_text(encoding="utf-8")))
+        df = df[df["name"].map(has_colab)]
         df = df.sort_values("date", kind="stable").reset_index(drop=True)   # 같은 날은 index.json 에 모은 순서
         df["num"] = df.index + 1
         df["set_label"] = df["set_dir"].map(set_label)
@@ -219,7 +227,8 @@ def timing_index() -> pd.DataFrame:
 WAY_NAMES = {"now": "지금", "A": "A (80 mm 더함)", "B": "B (160→80 mm)", "old": "고치기 전", "new": "고친 뒤",
              "before": "adapt 넣기 전", "adapt": "adapt 넣은 뒤",
              "끔": "국소 탐색 끔", "ls1": "층마다 1번", "ls2": "층마다 2번", "ls4": "층마다 4번",
-             "노트북": "노트북 코어 1개", "코랩": "코랩 무료 CPU"}
+             "노트북": "노트북 코어 1개", "코랩": "코랩 무료 CPU",
+             "코랩원래": "코랩 · 원래 길이", "코랩80": "코랩 · 80 mm", "코랩120": "코랩 · 120 mm"}
 COLAB_LIMIT_S = 300.0   # 최종 테스트: 코랩에서 형상 하나당 5분
 
 
@@ -229,21 +238,23 @@ def timing_table(name: str) -> pd.DataFrame:
     rows = []
     for ln in p.read_text(encoding="utf-8").splitlines():
         m = re.match(r"(\d+) (\S+)\s+벽시계\s+([\d.]+) s\s+makespan ([\d.]+)\s+(\S+)", ln)
-        if m:
+        if m and "코랩" in m.group(2):                  # 코랩에서 잰 줄만(위 COLAB_WAY)
             # 국소 탐색을 쓴 줄은 'after=… used=1' 이 실제 makespan 이다(makespan 칸은 국소 탐색 전 값)
             a = re.search(r"after=([\d.]+) used=1", ln)
-            rows.append({"형상": m.group(1), "방법": WAY_NAMES.get(m.group(2), m.group(2)), "계산 시간(s)": float(m.group(3)),
+            # 코랩 노트북 기록의 wall= 은 노트북 표의 계산 시간(프로그램 시작 포함, 공식 결과 화면과 같은 값)이라 있으면 쓴다
+            w = re.search(r"\bwall=([\d.]+)", ln)
+            rows.append({"형상": m.group(1), "방법": WAY_NAMES.get(m.group(2), m.group(2)),
+                         "계산 시간(s)": float(w.group(1) if w else m.group(3)),
                          "makespan(s)": float(a.group(1) if a else m.group(4)), "계획": m.group(5)})
     return pd.DataFrame(rows)
 
 
 @st.cache_data(ttl=30)
 def official_reports() -> list[Path]:
-    """공식 측정 기록(최신이 먼저): 코랩 무료 CPU(report_public_<날짜_시각>_colab.csv, 최종 테스트와 같은 환경)와
-    이 노트북 코어 1개(report_public_<날짜_시각>_1core.csv, tools/report_public.py --cpus 2)."""
-    res = ROOT / "results"
-    ps = list(res.glob("report_public_*_1core.csv")) + list(res.glob("report_public_*_colab.csv"))
-    return sorted(ps, key=report_stamp, reverse=True)
+    """공식 측정 기록(최신이 먼저): 코랩 무료 CPU(report_public_<날짜_시각>_colab.csv, 최종 테스트와 같은 환경)만.
+    노트북 코어 1개 기록(report_public_*_1core.csv, tools/report_public.py --cpus 2)은 results/ 에 그대로 있지만
+    화면에는 보이지 않는다(2026-11-29 사용자 요청: 대시보드에서 코랩 아닌 기록 빼기)."""
+    return sorted((ROOT / "results").glob("report_public_*_colab.csv"), key=report_stamp, reverse=True)
 
 
 def report_stamp(p: Path) -> str:

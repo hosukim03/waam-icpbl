@@ -4,10 +4,9 @@ import streamlit as st
 from data import COLAB_LIMIT_S, timing_index, timing_table
 from theme import chart, header, pal, style
 
-header("계산 시간 (코어 1개)",
-       "풀이 하나를 고성능 코어 2번 하나에만 돌게 고정하고(PYTHON_CPU_COUNT=1), 비교할 방법들을 형상마다 번갈아 풀어 잰 "
-       "벽시계 시간입니다. 같은 코드라도 노트북 상태(열, 충전기)에 따라 회차마다 합계가 10–20% 달라질 수 있어, "
-       "비교는 한 기록 안에서만 합니다. 코랩에서 잰 기록도 있습니다(최종 테스트는 코랩에서 형상 하나당 5분 안).")
+header("계산 시간 (코랩)",
+       "최종 테스트와 같은 코랩 무료 CPU에서 잰 형상별 계산 시간입니다(코랩 노트북 표의 값, 프로그램 시작 포함). "
+       "코랩 빠르기는 그날그날 달라서 비교는 한 기록 안에서만 합니다. 한도는 형상 하나당 5분입니다.")
 idx = timing_index()
 if idx.empty:
     st.info("runs/timing 에 모은 측정 기록이 없습니다(tools/collect_evals.py timing).")
@@ -44,8 +43,7 @@ if over.empty:
     st.caption(f"⏱ 모든 형상이 {COLAB_LIMIT_S:.0f} s(5분) 안입니다.")
 else:
     st.markdown(f"⛔ **{COLAB_LIMIT_S:.0f} s(5분)을 넘은 형상**: " +
-                ", ".join(f"{r['방법']} {r['형상']}번 {r['계산 시간(s)']:.1f} s" for _, r in over.iterrows()) +
-                (" (노트북 기록이면 코랩에서는 보통 더 느립니다)" if not over["방법"].str.contains("코랩").all() else ""))
+                ", ".join(f"{r['방법']} {r['형상']}번 {r['계산 시간(s)']:.1f} s" for _, r in over.iterrows()))
 pv = t.pivot_table(index="형상", columns="방법", values=["계산 시간(s)", "makespan(s)"], aggfunc="first")
 pv.columns = [f"{b} {a}" for a, b in pv.columns]
 pv = pv[[f"{w} 계산 시간(s)" for w in ways] + [f"{w} makespan(s)" for w in ways]].reset_index()

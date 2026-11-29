@@ -30,7 +30,7 @@ page = st.navigation({
            st.Page("views/p_history.py", title="실험 기록", icon="🗂")],
     "실험 결과": [st.Page("views/p_runs.py", title="묶음 결과", icon="📋"),
               st.Page("views/p_compare.py", title="실험 비교", icon="🔁"),
-              st.Page("views/p_timing.py", title="계산 시간 (코어 1개)", icon="⏱"),
+              st.Page("views/p_timing.py", title="계산 시간 (코랩)", icon="⏱"),
               st.Page("views/p_layers.py", title="층별 점검", icon="🧱"),
               st.Page("views/p_motion.py", title="움직임 그림", icon="🧭"),
               st.Page("views/p_gantt.py", title="작업 일정(간트)", icon="📊")],

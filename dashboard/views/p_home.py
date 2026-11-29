@@ -6,18 +6,15 @@ from data import (COLAB_LIMIT_S, COVER_MIN, IOU_MIN, OVER_MAX, bounds, eval_inde
 from theme import badge, chart, header, hero, pal, style
 
 header("공개 형상 공식 결과",
-       "교수님이 공개한 형상 6개를 풀고 채점기로 채점한 값입니다. 기본으로 보이는 것은 최종 테스트와 같은 코랩 무료 CPU "
-       "측정이고(형상마다 5분 안이어야 함), 이 노트북에서 코어 1개로 잰 기록(`tools/report_public.py --cpus 2`)도 고를 수 "
-       "있습니다. 계산 시간은 채점을 뺀 풀이 시간입니다.")
+       "교수님이 공개한 형상 6개를 최종 테스트와 같은 코랩 무료 CPU에서 풀고 채점기로 채점한 값입니다(형상마다 5분 "
+       "안이어야 함). 계산 시간은 채점을 뺀 풀이 시간입니다.")
 reps = official_reports()
 if not reps:
-    st.info("results/ 에 report_public_*_colab.csv 나 report_public_*_1core.csv 가 없습니다.")
+    st.info("results/ 에 코랩 기록(report_public_*_colab.csv)이 없습니다.")
     st.stop()
 P = pal()
 left, right = st.columns([3, 1], vertical_alignment="bottom")
-colab = [q for q in reps if report_kind(q) == "코랩"]
-p = right.selectbox("측정 기록", reps, index=reps.index(colab[0]) if colab else 0,
-                    format_func=lambda q: f"{report_stamp(q)} ({report_kind(q)})")
+p = right.selectbox("측정 기록", reps, format_func=lambda q: f"{report_stamp(q)} ({report_kind(q)})")
 kind = report_kind(p)
 same = [q for q in reps if report_kind(q) == kind]       # 같은 환경 기록끼리만 견준다(코랩 ↔ 노트북은 빠르기가 달라서)
 i = same.index(p)
