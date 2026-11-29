@@ -44,6 +44,31 @@ if over.empty:
 else:
     st.markdown(f"⛔ **{COLAB_LIMIT_S:.0f} s(5분)을 넘은 형상**: " +
                 ", ".join(f"{r['방법']} {r['형상']}번 {r['계산 시간(s)']:.1f} s" for _, r in over.iterrows()))
+
+# makespan 비교: 방법별 합계와, 형상마다 첫 방법 대비 몇 % 짧거나 긴지(0 을 기준으로 위아래 막대). 형상마다 makespan
+# 크기가 수십 배 달라(연습 1: 1천–9만 s) 값 그대로 막대로 그리면 작은 형상이 안 보여서 % 차이로 그린다(사용자 결정)
+st.subheader("makespan 비교")
+c2 = st.columns(max(len(ways), 3))
+for i, w in enumerate(ways):
+    d = None if i == 0 else f"{(tot.loc[w, 'makespan(s)'] / tot.loc[ways[0], 'makespan(s)'] - 1) * 100:+.2f}%"
+    c2[i].metric(f"{w} · makespan 합계", f"{tot.loc[w, 'makespan(s)']:,.1f} s", d, delta_color="inverse", border=True,
+                 help=None if i == 0 else f"첫 방법({ways[0]}) 대비")
+if len(ways) > 1:
+    base_mk = t[t["방법"] == ways[0]].set_index("형상")["makespan(s)"]
+    fig2 = go.Figure()
+    for i, w in enumerate(ways[1:], start=1):
+        dm = t[t["방법"] == w].set_index("형상")["makespan(s)"]
+        pct = (dm / base_mk.reindex(dm.index) - 1) * 100
+        fig2.add_bar(x=list(pct.index), y=list(pct.values), name=w, marker_color=P["series"][i],
+                     hovertemplate=f"{w}<br>형상 %{{x}}: %{{y:+.2f}}%<extra></extra>")
+    fig2.add_hline(y=0, line_color=P["axis"], line_width=1)
+    style(fig2, height=320, legend=True, title=f"형상별 makespan 차이 (%, {ways[0]} 대비 · 아래로 = 더 짧음)")
+    fig2.update_xaxes(type="category", showgrid=False)
+    chart(fig2)
+    better = {w: int(((t[t["방법"] == w].set_index("형상")["makespan(s)"] / base_mk - 1) < -1e-5).sum()) for w in ways[1:]}
+    worse = {w: int(((t[t["방법"] == w].set_index("형상")["makespan(s)"] / base_mk - 1) > 1e-5).sum()) for w in ways[1:]}
+    st.caption(" · ".join(f"{w}: {ways[0]}보다 짧은 형상 {better[w]}개, 긴 형상 {worse[w]}개" for w in ways[1:]))
+
 pv = t.pivot_table(index="형상", columns="방법", values=["계산 시간(s)", "makespan(s)"], aggfunc="first")
 pv.columns = [f"{b} {a}" for a, b in pv.columns]
 pv = pv[[f"{w} 계산 시간(s)" for w in ways] + [f"{w} makespan(s)" for w in ways]].reset_index()
