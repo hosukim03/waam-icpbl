@@ -239,7 +239,26 @@ def timing_table(name: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=30)
 def official_reports() -> list[Path]:
-    return sorted((ROOT / "results").glob("report_public_*_1core.csv"), reverse=True)
+    """공식 측정 기록(최신이 먼저): 코랩 무료 CPU(report_public_<날짜_시각>_colab.csv, 최종 테스트와 같은 환경)와
+    이 노트북 코어 1개(report_public_<날짜_시각>_1core.csv, tools/report_public.py --cpus 2)."""
+    res = ROOT / "results"
+    ps = list(res.glob("report_public_*_1core.csv")) + list(res.glob("report_public_*_colab.csv"))
+    return sorted(ps, key=report_stamp, reverse=True)
+
+
+def report_stamp(p: Path) -> str:
+    """'20261129_1025' 처럼 잰 날짜·시각."""
+    return p.stem.replace("report_public_", "").rsplit("_", 1)[0]
+
+
+def report_kind(p: Path) -> str:
+    return "코랩" if p.stem.endswith("_colab") else "코어 1개"
+
+
+def report_note(p: Path) -> str:
+    """기록 옆의 설명 파일(같은 이름 .txt): 코드 버전, 조각 길이, 판정을 어떻게 얻었는지 등."""
+    n = p.with_suffix(".txt")
+    return n.read_text(encoding="utf-8").strip() if n.exists() else ""
 
 
 def read_report(p: Path) -> pd.DataFrame:

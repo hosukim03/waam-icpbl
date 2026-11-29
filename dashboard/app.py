@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from data import ROOT, RUNS  # noqa: E402
+from data import RUNS, official_reports, report_kind, report_stamp  # noqa: E402
 from theme import inject_css  # noqa: E402
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -36,10 +36,11 @@ page = st.navigation({
               st.Page("views/p_gantt.py", title="작업 일정(간트)", icon="📊")],
 }, expanded=True)
 with st.sidebar:
-    reps = sorted((ROOT / "results").glob("report_public_*_1core.csv"))
+    reps = official_reports()
+    top = next((q for q in reps if report_kind(q) == "코랩"), reps[0] if reps else None)   # 코랩 기록이 있으면 그것
     st.caption(f"INE4107 IC-PBL · 로봇 3대 경로 계획  \n평가 기록 갱신 {stamp(RUNS / 'evals' / 'index.json')}  \n"
                f"계산 시간 기록 갱신 {stamp(RUNS / 'timing' / 'index.json')}  \n"
-               f"공식 측정 {reps[-1].stem.replace('report_public_', '').replace('_1core', '') if reps else '-'}")
+               f"공식 측정 {f'{report_stamp(top)} ({report_kind(top)})' if top else '-'}")
     if st.button("자료 다시 읽기", width="stretch"):
         st.cache_data.clear()
         st.rerun()

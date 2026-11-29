@@ -1,47 +1,64 @@
 import plotly.graph_objects as go
 import streamlit as st
 
-from data import COVER_MIN, IOU_MIN, OVER_MAX, bounds, eval_index, official_reports, read_report, run_table
+from data import (COLAB_LIMIT_S, COVER_MIN, IOU_MIN, OVER_MAX, bounds, eval_index, official_reports, read_report,
+                  report_kind, report_note, report_stamp, run_table)
 from theme import badge, chart, header, hero, pal, style
 
 header("공개 형상 공식 결과",
-       "교수님이 공개한 형상 6개를 코어 1개로 풀고 채점기로 채점한 값입니다. 풀이는 고성능 코어 2번 하나만 쓰게 고정하고 "
-       "충전기를 꽂은 채로 `tools/report_public.py --cpus 2` 로 잽니다. 계산 시간은 채점을 뺀 풀이 시간입니다.")
+       "교수님이 공개한 형상 6개를 풀고 채점기로 채점한 값입니다. 기본으로 보이는 것은 최종 테스트와 같은 코랩 무료 CPU "
+       "측정이고(형상마다 5분 안이어야 함), 이 노트북에서 코어 1개로 잰 기록(`tools/report_public.py --cpus 2`)도 고를 수 "
+       "있습니다. 계산 시간은 채점을 뺀 풀이 시간입니다.")
 reps = official_reports()
 if not reps:
-    st.info("results/ 에 report_public_*_1core.csv 가 없습니다.")
+    st.info("results/ 에 report_public_*_colab.csv 나 report_public_*_1core.csv 가 없습니다.")
     st.stop()
-label = lambda p: p.stem.replace("report_public_", "").replace("_1core", "")  # noqa: E731
 P = pal()
 left, right = st.columns([3, 1], vertical_alignment="bottom")
-p = right.selectbox("측정 기록", reps, format_func=lambda p: f"{label(p)} (코어 1개)")
-i = reps.index(p)
+colab = [q for q in reps if report_kind(q) == "코랩"]
+p = right.selectbox("측정 기록", reps, index=reps.index(colab[0]) if colab else 0,
+                    format_func=lambda q: f"{report_stamp(q)} ({report_kind(q)})")
+kind = report_kind(p)
+same = [q for q in reps if report_kind(q) == kind]       # 같은 환경 기록끼리만 견준다(코랩 ↔ 노트북은 빠르기가 달라서)
+i = same.index(p)
 df = read_report(p)
 b = bounds("tests")
 df["이론상 최소(s)"] = df["모델"].map(lambda m: b.get(m, {}).get("bound_s"))
 df["최소의 몇 배"] = df["makespan(s)"] / df["이론상 최소(s)"]
-prev = read_report(reps[i + 1]) if i + 1 < len(reps) else None
+prev = read_report(same[i + 1]) if i + 1 < len(same) else None
 ms, ct = df["makespan(s)"].sum(), df["계산 시간(s)"].sum()
 with left:
     if prev is not None:
         dm = ms / prev["makespan(s)"].sum() - 1
-        hero("공개 6개 makespan 합계", f"{ms:,.1f} s", f"{'▼' if dm < 0 else '▲'} {abs(dm) * 100:.2f}%  앞 기록({label(reps[i + 1])}) 대비",
+        hero("공개 6개 makespan 합계", f"{ms:,.1f} s",
+             f"{'▼' if dm < 0 else '▲'} {abs(dm) * 100:.2f}%  앞 {kind} 기록({report_stamp(same[i + 1])}) 대비",
              good=dm < 0 if abs(dm) > 1e-9 else None)
     else:
         hero("공개 6개 makespan 합계", f"{ms:,.1f} s")
+note = report_note(p)
+if note:
+    st.caption(note)
 
 c = st.columns(4)
 dt = None if prev is None else f"{(ct / prev['계산 시간(s)'].sum() - 1) * 100:+.1f}%"
-c[0].metric("계산 시간 합계 (코어 1개)", f"{ct:,.1f} s", dt, delta_color="inverse", border=True)
+c[0].metric(f"계산 시간 합계 ({kind})", f"{ct:,.1f} s", dt, delta_color="inverse", border=True)
 c[1].metric("통과", f"{(df['통과'] == 'PASS').sum()} / {len(df)}", border=True)
 c[2].metric("충돌", f"{int(df['충돌'].sum())}", border=True)
 c[3].metric("이론상 최소의 몇 배", f"{ms / df['이론상 최소(s)'].sum():.2f}", border=True,
             help="겹침·이동·대기 없이, 넓은 층은 세 대가, 좁은 층(가장 먼 두 점이 200 mm 이하)은 한 대가 쌓는다고 친 시간 대비. "
                  "실제로는 팔 거리 때문에 세 대가 다 못 붙는 일이 많아 낙관적인 값이다.")
 
+cols = ["모델", "makespan(s)", "계산 시간(s)", "통과", "충돌", "겹침 점수", "최소의 몇 배"]
+if kind == "코랩":
+    over = df[df["계산 시간(s)"] > COLAB_LIMIT_S]
+    st.caption(f"⏱ 코랩 5분({COLAB_LIMIT_S:.0f} s) 기준: " + (f"{len(df)}개 모두 안에 들어왔습니다." if over.empty else
+               "넘은 형상 " + ", ".join(f"{m} ({t:.0f} s)" for m, t in zip(over["모델"], over["계산 시간(s)"]))))
+    df["5분 안"] = df["계산 시간(s)"].map(lambda t: "✅" if t <= COLAB_LIMIT_S else "⛔")
+    cols.insert(3, "5분 안")
+
 st.subheader("모델별 결과")
 l, r = st.columns([3, 2])
-view = df.assign(통과=df["통과"].map(badge))[["모델", "makespan(s)", "계산 시간(s)", "통과", "충돌", "겹침 점수", "최소의 몇 배"]]
+view = df.assign(통과=df["통과"].map(badge))[cols]
 l.dataframe(view, hide_index=True, width="stretch",
             column_config={"makespan(s)": st.column_config.NumberColumn(format="%.1f"),
                            "계산 시간(s)": st.column_config.NumberColumn(format="%.1f"),
@@ -58,18 +75,21 @@ with r:
     chart(fig)
     st.caption("세로선이 이론상 최소(1배)입니다. 1에 가까울수록 더 줄일 여지가 적습니다.")
 
-st.subheader("공식 측정 기록")
+st.subheader(f"공식 측정 기록 ({kind})")
 hist = []
-for q in reversed(reps):
+for q in reversed(same):
     d = read_report(q)
-    hist.append({"기록": label(q), "makespan 합계(s)": d["makespan(s)"].sum(), "계산 시간 합계(s)": d["계산 시간(s)"].sum()})
+    hist.append({"기록": report_stamp(q), "makespan 합계(s)": d["makespan(s)"].sum(), "계산 시간 합계(s)": d["계산 시간(s)"].sum()})
 l, r = st.columns(2)
-for col, key, ttl in ((l, "makespan 합계(s)", "makespan 합계 (s)"), (r, "계산 시간 합계(s)", "계산 시간 합계 (s, 코어 1개)")):
+for col, key, ttl in ((l, "makespan 합계(s)", f"makespan 합계 (s, {kind})"), (r, "계산 시간 합계(s)", f"계산 시간 합계 (s, {kind})")):
     f = go.Figure(go.Scatter(x=[h["기록"] for h in hist], y=[h[key] for h in hist], mode="lines+markers+text",
                              line=dict(color=P["series"][0]), marker=dict(size=9, line=dict(width=2, color=P["surface"])),
                              text=["" for _ in hist[:-1]] + [f"{hist[-1][key]:,.1f}"], textposition="top center",
                              textfont=dict(color=P["ink"]), hovertemplate="%{x}<br>%{y:,.1f} s<extra></extra>"))
     style(f, height=260, legend=False, title=ttl)
+    ys = [h[key] for h in hist]
+    pad = (max(ys) - min(ys)) * 0.2 or max(ys) * 0.02    # 맨 위·아래 점의 숫자가 잘리지 않게
+    f.update_yaxes(range=[min(ys) - pad, max(ys) + pad])
     with col:
         chart(f)
 
