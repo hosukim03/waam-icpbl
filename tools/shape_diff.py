@@ -96,7 +96,7 @@ def torch_paths(traj, cfg) -> dict:
     return out
 
 
-def one(name: str, set_dir: str, shape: str) -> str:
+def one(name: str, set_dir: str, shape: str, tol: float = 1e-6) -> str:
     ev = ROOT / "runs" / "evals" / name / shape
     src = ROOT / set_dir / shape
     cfg = load_config(ev / "config.yaml" if (ev / "config.yaml").exists() else src / "config.yaml")
@@ -127,7 +127,7 @@ def one(name: str, set_dir: str, shape: str) -> str:
         under, over = t.difference(d), d.difference(t)
         inter = float(t.intersection(d).area)
         iou = 0.0 if ta <= sv.area_epsilon_mm2 or da <= sv.area_epsilon_mm2 else min(1.0, max(0.0, inter / (ta + da - inter)))
-        if L in ref and abs(ref[L] - iou) > 1e-6:
+        if L in ref and abs(ref[L] - iou) > tol:
             raise SystemExit(f"{shape} {L}층 겹침 점수가 채점기와 다름: {iou} vs {ref[L]}")
         z0, z1, _ = layer_bounds(L, cfg)
         passed = iou >= sv.minimum_layer_iou
@@ -159,6 +159,9 @@ def main() -> None:
     ap.add_argument("set_dir")
     ap.add_argument("shapes", nargs="*")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--tol", type=float, default=1e-6,
+                    help="채점기 층 점수와 허용 차이(기본 1e-6). 코랩이 만든 형상 파일이 노트북 파일과 바이트가 조금 다를 때만 키운다"
+                         "(연습 4: 지문이 달라 층 점수가 1e-4 안팎으로 어긋남)")
     a = ap.parse_args()
     name = a.name if "/" in a.name else f"{a.name}/{Path(a.set_dir).name}"
     base = ROOT / "runs" / "evals" / name
@@ -167,7 +170,7 @@ def main() -> None:
         if not a.force and (base / s / OUT_NAME).exists():
             print(f"{s}: 이미 있음", flush=True)
             continue
-        print(one(name, a.set_dir, s), flush=True)
+        print(one(name, a.set_dir, s, a.tol), flush=True)
 
 
 if __name__ == "__main__":
