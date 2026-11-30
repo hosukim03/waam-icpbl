@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+from shapely.geometry import LineString
+from shapely.prepared import prep
 
 sys.path.insert(0, str(Path(__file__).parent))
 from waam_validator.config.loader import load_config
@@ -39,6 +41,12 @@ import toolpath
 DT = 0.1            # 검사 간격(s) — 채점기 max_time_step_s 와 같음
 MARGIN = 20.0       # 샘플 사이 이동(최대 150mm/s × 0.1s × 2대 / 2)을 덮는 안전 여유(mm)
 MAX_TRIES = 25      # 시작 시각 후보를 몇 개까지 시험할지
+# 켠 채 잇기(link_gap) 검사(2026-11-30): 조각 사이를 아크를 켠 채 이으면 그 이음도 비드가 쌓인다. 이음이 빈 곳을
+# 건너면 형상 밖으로 넘친다(연습 4 08: 79~83층마다 12 mm 이음 하나가 36 mm² 를 넘쳐 층 IoU 98.2% → 97.8%, FAIL).
+# 경로 점수(toolpath.score)는 이음을 붙이기 전이라 이걸 못 본다. 그래서 이음마다 비드가 형상 밖으로 나가는 넓이를
+# 채점기와 같은 비드 모양으로 재고, 층마다 '고른 경로 IoU 가 합격 기준을 넘는 여유'의 이 비율까지만 넘침을 허락한다.
+# 여유를 넘는 이음은 아크를 끄고 이동한다(여유가 없으면 넘치는 이음은 모두 끈다).
+LINK_SLACK_FRAC = 0.5
 COARSE = 10         # 충돌 검사: 이 표본 수 간격으로 먼저 성기게 재고, 그 사이는 필요한 구간만 표본마다 잰다(0=모두 잼)
 COARSE_EPS = 1e-6   # 건너뛸 때 둘 여유(mm): 하한 계산의 반올림 오차보다 넉넉히 크다
 CHECK_VERIFY = False  # (시험용) 성긴 검사의 결과를 모든 표본을 재는 검사와 견주어, 다르면 멈춘다
@@ -549,6 +557,28 @@ ROLLOUTS = {
 }
 
 
+def _link_allowance(A, iou_k) -> float:
+    """이 층에서 켠 채 잇기가 형상 밖으로 낼 수 있는 넓이 합(mm²). 넘침 O 가 생기면 IoU 는 약 O/넓이 만큼 준다."""
+    if A is None or iou_k is None or A.is_empty:
+        return float("inf")                     # 검사할 단면이 없으면(예전 호출) 예전처럼 다 잇는다
+    crit = toolpath.IOU_TARGET - toolpath.IOU_MARGIN   # config 의 층 IoU 합격 기준
+    return max(0.0, float(iou_k) - crit) * A.area * LINK_SLACK_FRAC
+
+
+def _link_outside(A, A_prep, a, b) -> float:
+    """점 a → b 를 아크를 켠 채 이을 때 더해지는 비드 중 형상 밖 넓이(mm²). 양 끝 둥근 부분은 앞뒤 조각의 비드가
+    이미 덮으므로 띠(납작한 끝)만 잰다. 대부분의 이음은 형상 안이라 빠른 포함 검사로 끝난다."""
+    if A is None:
+        return 0.0
+    seg = LineString([(float(a[0]), float(a[1])), (float(b[0]), float(b[1]))])
+    if seg.length < 1e-9:
+        return 0.0
+    B = seg.buffer(toolpath.R, quad_segs=toolpath.QUAD, cap_style="flat")
+    if A_prep.contains(B):
+        return 0.0
+    return float(B.difference(A).area)
+
+
 def _place_layer(ctx, k, paths, z, zl, P, policy=None):
     """한 층을 스케줄한다. ctx(로봇·검사기·주차 상태)를 그 자리에서 바꾸고 비켜선 횟수를 돌려준다.
 
@@ -566,6 +596,9 @@ def _place_layer(ctx, k, paths, z, zl, P, policy=None):
     yield_mid = P.get("yield_mid", False)
     islands = P.get("islands", False)        # 떨어진 섬은 섬 단위로 로봇에 배분    # 비켜설 때 팔만 접고 주차점까지는 안 감          # 아래에서 P 는 경로 변수로 재사용되므로 먼저 꺼내 둔다
     shift = P.get("shift") or {}             # 국소 탐색이 옮겨 보는 부채꼴 경계 {배정 로봇 수: {경계: 변화}}
+    link_A = P.get("target")                 # 켠 채 잇기 검사: 이 층 목표 단면과 고른 경로의 IoU(run 이 층마다 넣음)
+    link_left = _link_allowance(link_A, P.get("iou_k")) if link_gap > 0 else 0.0
+    link_prep = prep(link_A) if (link_gap > 0 and link_A is not None) else None
 
     def go_park(j, zl, first_park=False):
         """로봇 j 를 주차점으로 물린다 (충돌 없는 시각을 찾아서)."""
@@ -692,12 +725,16 @@ def _place_layer(ctx, k, paths, z, zl, P, policy=None):
             # 경로 생성 단계의 나선(link_rings)은 한 각도에서만 이어져, 부채꼴로 나눈 뒤에는
             # 로봇 하나만 이어진 채 남는다. 배정 후에 이으면 세 로봇 모두 아크 재점화가 준다.
             # 이어 붙인 구간(≤9mm)은 양옆 고리 비드(반폭 4mm)에 이미 덮이는 자리다.
+            # 단, 이음이 빈 곳을 건너 형상 밖으로 넘치면 층 여유(link_left) 안에서만 잇고 넘으면 끄고 이동한다(위 LINK_SLACK_FRAC).
             merged = [ordered[0]]
             for pc in ordered[1:]:
                 if float(np.hypot(*(pc[0] - merged[-1][-1]))) <= link_gap:
-                    merged[-1] = np.vstack([merged[-1], pc])   # 첫 점을 버리면 긴 직선이 통째로 비껴간다(새형상06)
-                else:
-                    merged.append(pc)
+                    out = _link_outside(link_A, link_prep, merged[-1][-1], pc[0])
+                    if out <= link_left:
+                        link_left -= out
+                        merged[-1] = np.vstack([merged[-1], pc])   # 첫 점을 버리면 긴 직선이 통째로 비껴간다(새형상06)
+                        continue
+                merged.append(pc)
             ordered = merged
         for pid, pc in enumerate(ordered):
             for ci, ch in enumerate(chunkify(pc, opts.chunk)):
@@ -1180,6 +1217,7 @@ def run(job: Path, opts, policy=None, pre=None, path_cache=None, only=None, boun
                 paths, iou_k = prev_paths, sc_prev["iou"]
         prev_paths = paths
         min_iou = min(min_iou, iou_k)
+        P["target"], P["iou_k"] = A, iou_k               # 켠 채 잇기 검사용(_place_layer 의 link_left)
 
         done_len += lens.get(k, 0.0)
         if not roll:

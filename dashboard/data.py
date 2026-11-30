@@ -34,7 +34,7 @@ def rename_sets(text: str) -> str:
 EXP_TITLES = {"1027a_80mm": "80 mm 조각 후보 더함", "1027b_fix": "점수 계산을 채점기와 맞춤",
               "1027c_adapt": "벽 두께 맞춤 경로 더함", "1028a_ls4": "국소 탐색 층마다 4번",
               "1028b_ls2": "국소 탐색 층마다 2번", "1110a_ls2_adapt뺌": "벽 두께 맞춤 경로 뺌",
-              "1126a_모서리밀기": "모서리 밀기 더함"}
+              "1126a_모서리밀기": "모서리 밀기 더함", "1130c_코랩": "160·220 mm 일반 기준(코랩)"}
 # 계산 시간 측정 기록 화면 이름(2026-11-25): 로그 파일 이름은 그대로 두고, 잰 순서(날짜, 같은 날은 모은 순서)대로
 # 번호를 붙여 '측정 N · 무엇을 쟀나 (묶음)'으로 보인다. 여기 없는 새 기록은 파일 이름을 쓴다.
 TIMING_TITLES = {"1027_공개_지금_A_B": "80 mm 조각 후보 비교", "1027_공개_B_고치기전후": "점수 계산 고치기 전후",
@@ -172,14 +172,59 @@ def shape_desc(set_dir: str) -> dict:
     return out
 
 
+def _eval_entry(name: str) -> dict:
+    """runs/evals/index.json 에서 이름이 name 인 기록."""
+    p = RUNS / "evals" / "index.json"
+    for r in (json.loads(p.read_text(encoding="utf-8")) if p.exists() else []):
+        if r.get("name") == name:
+            return r
+    return {}
+
+
+# 코랩 측정 로그 한 줄: '형상 방법 벽시계 X s makespan M 계획코드 rc=0 wall=W status=PASS coll=0 iou=0.99'
+COLAB_LINE = re.compile(r"^(\d+) (\S+)\s+벽시계\s+([\d.]+) s\s+makespan ([\d.]+)\s+(\S+)(.*)$")
+
+
+def colab_rows(log: str, way: str) -> dict:
+    """코랩 측정 로그(runs/timing/<log>.log)에서 방법 이름이 way 인 줄 → {형상: 값들}. 코랩 채점은 판정·충돌·겹침
+    점수만 로그에 남는다(덮은 비율·넘친 비율·실패 층은 없음). 계산 시간은 wall(프로그램 시작 포함)을 쓴다."""
+    out = {}
+    for ln in (RUNS / "timing" / f"{log}.log").read_text(encoding="utf-8").splitlines():
+        m = COLAB_LINE.match(ln)
+        if not m or m.group(2) != way:
+            continue
+        kv = dict(x.split("=", 1) for x in m.group(6).split() if "=" in x)
+        out[m.group(1)] = {"makespan": float(m.group(4)), "plan": m.group(5),
+                           "time": float(kv.get("wall", m.group(3))), "status": kv.get("status", "?"),
+                           "coll": int(kv["coll"]) if "coll" in kv else None,
+                           "iou": float(kv["iou"]) if "iou" in kv else float("nan")}
+    return out
+
+
 @st.cache_data(ttl=30)
 def run_table(name: str, set_dir: str) -> pd.DataFrame:
-    """실험 하나의 형상별 결과."""
+    """실험 하나의 형상별 결과. 코랩 기록(index.json 의 colab_log)은 형상 폴더 대신 코랩 측정 로그에서 읽는다."""
     base = RUNS / "evals" / name
     set_name = Path(set_dir).name
     b = bounds(set_name)
     desc = shape_desc(set_dir)
     rows = []
+    ent = _eval_entry(name)
+    if ent.get("colab_log"):
+        for k, v in sorted(colab_rows(ent["colab_log"], ent.get("colab_way", "코랩")).items()):
+            dsc = desc.get(k, "")
+            first = dsc.split()[0] if dsc.strip() else ""
+            bb = b.get(k, {})
+            ms = v["makespan"]
+            rows.append({"형상": k, "모양": shape_name(dsc, set_name, k), "난이도": first if first in LEVELS else "",
+                         "설명": dsc, "층수": bb.get("layers"),
+                         "계획": setting_name(v["plan"]), "계획 코드": v["plan"],
+                         "makespan(s)": ms, "통과": v["status"],
+                         "겹침 점수(%)": 100 * v["iou"], "덮은 비율(%)": float("nan"), "넘친 비율(%)": float("nan"),
+                         "실패 층": None, "충돌": v["coll"],
+                         "이론상 최소(s)": bb.get("bound_s"), "최소의 몇 배": ms / bb["bound_s"] if bb.get("bound_s") else None,
+                         "풀이 시간(s)": v["time"], "_cands": {}})
+        return pd.DataFrame(rows)
     for d in sorted(p for p in base.iterdir() if p.is_dir()):
         dsc = desc.get(d.name, "")
         first = dsc.split()[0] if dsc.strip() else ""
