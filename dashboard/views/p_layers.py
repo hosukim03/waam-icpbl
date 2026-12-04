@@ -13,6 +13,8 @@ from theme import badge, chart, header, pal, shape_note, shape_option, style
 header("층별 점검", "형상 하나를 층마다 채점한 값입니다. 합격하려면 궤적 규칙·팔 닿는 거리·충돌·모양 검사를 모두 넘어야 하고, "
        "모양은 모든 층의 겹침 점수가 98% 이상이어야 합니다(아래 합격 기준 상자).")
 idx = eval_index()
+if not idx.empty:                                    # 층별 자료가 있는 실험만(코랩 로그만 있는 기록은 형상 폴더가 없다)
+    idx = idx[idx["name"].map(lambda n: (RUNS / "evals" / n).is_dir())]
 if idx.empty:
     st.info("runs/evals 에 모은 실험이 없습니다.")
     st.stop()

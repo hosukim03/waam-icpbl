@@ -19,8 +19,12 @@ g = idx[idx["set"] == s].sort_values("name")
 e = f2.selectbox("실험", g.to_dict("records"), index=len(g) - 1, format_func=lambda r: r['exp_label'],
                  key=f"exp_{s}")
 st.caption(f"**{labels[s]}**: {SET_NOTE.get(s, '')}")
-colab = isinstance(e.get("colab_log"), str)          # 코랩 기록: 형상 폴더 대신 코랩 측정 로그에서 읽음
-if colab:
+colab_log = isinstance(e.get("colab_log"), str)      # 코랩 기록(로그만): 형상 폴더 대신 코랩 측정 로그에서 읽음
+colab = colab_log or e.get("colab") is True          # 코랩 기록(상세 묶음): 형상 폴더가 있는 코랩 실행
+if colab and not colab_log:
+    st.caption("코랩 무료 CPU에서 형상을 하나씩 풀고 그 자리에서 채점한 기록입니다(노트북의 상세 묶음). 풀이 시간은 "
+               "solve.py 가 잰 값입니다." + (f" {e['desc']}" if isinstance(e.get("desc"), str) and e["desc"] else ""))
+elif colab:
     st.caption("코랩 무료 CPU에서 형상을 하나씩 풀고 그 자리에서 채점한 기록입니다. 코랩 로그에는 통과·충돌·겹침 점수만 "
                "남아서 덮은 비율·넘친 비율·실패 층·후보 계획 비교는 비어 있습니다. 계산 시간은 프로그램 시작을 포함한 값입니다."
                + (f" {e['desc']}" if isinstance(e.get("desc"), str) and e["desc"] else ""))
@@ -71,8 +75,8 @@ st.dataframe(show, hide_index=True, width="stretch", height=min(36 * (len(show) 
 st.caption(SETTING_NOTE)
 
 with st.expander("형상별 후보 계획 비교 (짧은 시험과 끝까지 짠 makespan)"):
-    if colab:
-        st.caption("코랩 기록에는 후보 계획 비교 자료가 없습니다.")
+    if colab_log:
+        st.caption("코랩 로그에는 후보 계획 비교 자료가 없습니다.")
         st.stop()
     st.caption("이 형상에서 후보 계획 중 하나를 고른 과정입니다.\n\n"
                "1. **짧은 시험**: 모든 층을 짜면 오래 걸려서, 높이별로 고르게 뽑은 4개 층만 계획마다 먼저 짜 보고 "
